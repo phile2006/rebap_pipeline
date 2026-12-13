@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: root
+      POSTGRES_DB: rebap
+    ports:
+      - "5432:5432"
+    volumes:
+      - rebap_postgres_data:/var/lib/postgresql
+
+volumes:
+  rebap_postgres_data:
+    external: true

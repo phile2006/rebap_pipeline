@@ -8,6 +8,6 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --locked --no-install-project --no-dev
 
-COPY src/rebap_pipeline/scripts/rebap_pipeline.py rebap_pipeline.py
+COPY src/rebap_pipeline/scripts/ingest_data.py ingest_data.py
 
-ENTRYPOINT ["python", "rebap_pipeline.py"]
+ENTRYPOINT ["python", "ingest_data.py"]

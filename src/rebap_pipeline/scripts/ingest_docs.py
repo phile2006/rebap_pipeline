@@ -1,0 +1,59 @@
+import hashlib
+import csv
+import unicodedata
+import click
+import pymupdf
+import requests
+
+def clean_text(text: str) -> str:
+    """
+    Normalize Unicode characters and collapse whitespace
+    """
+    text = unicodedata.normalize("NFKC", text)
+    return " ".join(text.split())
+
+
+def download(url: str) -> bytes:
+    response = requests.get(url, timeout=30)
+    response.raise_for_status()
+    if not response.content.startswith(b"%PDF"):
+        raise ValueError(f"Not a PDF: {url}")
+    return response.content
+
+
+def sha256_of(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def extract_pages(data: bytes) -> list[tuple[int, str]]:
+    pages = []
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        for i in range(doc.page_count):
+            text = str(doc.load_page(i).get_text())
+            pages.append((i + 1, clean_text(text)))
+    return pages
+
+@click.command()
+@click.option("--sources", default="sources.csv", help="CSV with the source documents")
+@click.option("--show", type=int, help="Print the first page of row N")
+def run(sources, show):
+    """
+    Download the source PDFs and extract their text
+    """
+    with open(sources, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    for i, row in enumerate(rows, start=1):
+        data = download(row["url"])
+        digest = sha256_of(data)
+        pages = extract_pages(data)
+        chars = sum(len(page[1]) for page in pages)
+
+        print(f"{i:2} {digest[:8]} {len(pages):3} pages {chars:6} chars  {row['title']}")
+
+        if show == i:
+            print(pages[0][1])
+
+
+if __name__ == "__main__":
+    run()

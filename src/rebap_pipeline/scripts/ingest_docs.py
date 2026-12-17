@@ -33,6 +33,27 @@ def extract_pages(data: bytes) -> list[tuple[int, str]]:
             pages.append((i + 1, clean_text(text)))
     return pages
 
+def split_text(text: str, size: int = 1200, overlap: int = 200) -> list[str]:
+    """
+    Split text into overlapping chunks, cutting only at spaces
+    """
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = start + size
+        if end >= len(text):
+            chunks.append(text[start:])      # the rest of the text, from start on
+            break
+
+        cut = text.rfind(" ", start + overlap, end)
+        if cut == -1:
+            cut = end
+        chunks.append(text[start:cut])          # the text from start to cut
+
+        space = text.find(" ", cut - overlap, cut)
+        start = space + 1 if space != -1 else cut    # the character after that space
+    return chunks
+
 @click.command()
 @click.option("--sources", default="sources.csv", help="CSV with the source documents")
 @click.option("--show", type=int, help="Print the first page of row N")
@@ -54,6 +75,6 @@ def run(sources, show):
         if show == i:
             print(pages[0][1])
 
-
+    
 if __name__ == "__main__":
     run()

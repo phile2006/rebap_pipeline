@@ -4,6 +4,13 @@ import unicodedata
 import click
 import pymupdf
 import requests
+from sentence_transformers import SentenceTransformer
+import psycopg
+from pgvector.psycopg import register_vector
+from pathlib import Path
+
+MODEL_NAME = "intfloat/multilingual-e5-small"
+SCHEMA = Path(__file__).parents[1] / "sql" / "docs_schema.sql"
 
 def clean_text(text: str) -> str:
     """
@@ -65,28 +72,90 @@ def make_chunks(pages: list[tuple[int, str]]) -> list[tuple[int, int, str]]:
             chunks.append((len(chunks), page, piece))
     return chunks
 
+
+def embed_passages(model, texts: list[str]):
+    """
+    Turn chunk texts into vectors
+    """
+    prefixed = [f"passage: {text}" for text in texts]    # put "passage: " in front of each text
+    return model.encode(prefixed, normalize_embeddings=True)
+
+
+def stored_hash(conn, url: str) -> str | None:
+    """
+    Return the hash from the last run, or None if the document is new
+    """
+    row = conn.execute("SELECT sha256 FROM docs.documents WHERE url = %s", (url,)).fetchone()
+    return row[0] if row else None
+
+
+def upsert_document(conn, row: dict, digest: str) -> None:
+    """
+    Insert the document, or update it if the URL already exists
+    """
+    conn.execute(
+        """
+        INSERT INTO docs.documents (url, title, doc_type, valid_from, valid_to, lang, sha256)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (url) DO UPDATE SET
+            title = EXCLUDED.title,
+            doc_type = EXCLUDED.doc_type,
+            valid_from = EXCLUDED.valid_from,
+            valid_to = EXCLUDED.valid_to,
+            lang = EXCLUDED.lang,
+            sha256 = EXCLUDED.sha256,
+            fetched_at = now()
+        """,
+        (row["url"], row["title"], row["doc_type"], row["valid_from"],
+         row["valid_to"] or None, row["lang"], digest),
+    )
+
+
+def replace_chunks(conn, url: str, chunks, vectors) -> None:
+    """
+    Delete the old chunks of a document and insert the new ones
+    """
+    conn.execute("DELETE FROM docs.chunks WHERE url = %s", (url,))
+    with conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO docs.chunks (url, chunk_idx, page, text, embedding) VALUES (%s, %s, %s, %s, %s)",
+            [(url, idx, page, text, vector) for (idx, page, text), vector in zip(chunks, vectors)],
+        )
+
 @click.command()
 @click.option("--sources", default="sources.csv", help="CSV with the source documents")
-@click.option("--show", type=int, help="Print the first page of row N")
-def run(sources, show):
+@click.option("--pg-url", default="postgresql://root:root@localhost:5432/rebap", help="Postgres connection URL")
+def run(sources, pg_url):
     """
-    Download the source PDFs and extract their text
+    Load new and changed source PDFs into Postgres
     """
     with open(sources, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
 
-    total = 0
-    for i, row in enumerate(rows, start=1):
-        data = download(row["url"])
-        digest = sha256_of(data)
-        pages = extract_pages(data)
-        chars = sum(len(page[1]) for page in pages)
-        chunks = make_chunks(pages)
-        total += len(chunks)
-        print(f"{i:2} {digest[:8]} {len(pages):3} pages {chars:6} chars {len(chunks):3} chunks  {row['title']}")
-        if show == i:
-            print(pages[0][1])
-    print(f"total: {total} chunks")   
-    
+    model = SentenceTransformer(MODEL_NAME)
+    with psycopg.connect(pg_url, autocommit=True) as conn:
+        conn.execute(SCHEMA.read_text())
+        register_vector(conn)
+
+        for row in rows:
+            data = download(row["url"])
+            digest = sha256_of(data)
+            old = stored_hash(conn, row["url"])
+
+            if old == digest:
+                upsert_document(conn, row, digest)   
+                print(f"unchanged            {row['title']}")
+                continue
+
+            chunks = make_chunks(extract_pages(data))
+            vectors = embed_passages(model, [text for _, _, text in chunks])
+
+            with conn.transaction():
+                upsert_document(conn, row, digest)
+                replace_chunks(conn, row["url"], chunks, vectors)
+
+            status = "new" if old is None else "changed"
+            print(f"{status:9} {len(chunks):3} chunks  {row['title']}")  
+
 if __name__ == "__main__":
     run()

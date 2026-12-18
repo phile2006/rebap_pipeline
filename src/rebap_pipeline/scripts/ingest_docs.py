@@ -54,6 +54,17 @@ def split_text(text: str, size: int = 1200, overlap: int = 200) -> list[str]:
         start = space + 1 if space != -1 else cut    # the character after that space
     return chunks
 
+
+def make_chunks(pages: list[tuple[int, str]]) -> list[tuple[int, int, str]]:
+    """
+    Split all pages into chunks: (chunk_idx, page, text)
+    """
+    chunks = []
+    for page, text in pages:
+        for piece in split_text(text):
+            chunks.append((len(chunks), page, piece))
+    return chunks
+
 @click.command()
 @click.option("--sources", default="sources.csv", help="CSV with the source documents")
 @click.option("--show", type=int, help="Print the first page of row N")
@@ -64,17 +75,18 @@ def run(sources, show):
     with open(sources, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
 
+    total = 0
     for i, row in enumerate(rows, start=1):
         data = download(row["url"])
         digest = sha256_of(data)
         pages = extract_pages(data)
         chars = sum(len(page[1]) for page in pages)
-
-        print(f"{i:2} {digest[:8]} {len(pages):3} pages {chars:6} chars  {row['title']}")
-
+        chunks = make_chunks(pages)
+        total += len(chunks)
+        print(f"{i:2} {digest[:8]} {len(pages):3} pages {chars:6} chars {len(chunks):3} chunks  {row['title']}")
         if show == i:
             print(pages[0][1])
-
+    print(f"total: {total} chunks")   
     
 if __name__ == "__main__":
     run()

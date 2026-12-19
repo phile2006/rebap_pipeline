@@ -23,6 +23,56 @@ def search(conn, model, question: str, limit: int = 5):
         (vector, limit),
     ).fetchall()
 
+def keyword_search(conn, question: str, limit: int = 5):
+    """
+    Return the chunks that share the most words with the question
+    """
+    # Step 1: turn the question into word stems joined with | (OR)
+    words = conn.execute(
+        "SELECT replace(plainto_tsquery('german', %s)::text, '&', '|')",
+        (question,),
+    ).fetchone()[0]
+
+    # Step 2: find chunks with at least one of these words, best match first
+    return conn.execute(
+        """
+        SELECT d.url, d.title, c.page, c.text,
+               ts_rank_cd(to_tsvector('german', c.text), %s::tsquery, 1) AS score
+        FROM docs.chunks c
+        JOIN docs.documents d ON d.url = c.url
+        WHERE to_tsvector('german', c.text) @@ %s::tsquery
+        ORDER BY score DESC
+        LIMIT %s
+        """,
+        (words, words, limit),
+    ).fetchall()
+
+
+def rrf(result_lists, limit: int = 5, k: int = 60):
+    """
+    Merge ranked lists: each list gives a chunk 1 / (k + rank) points
+    """
+    scores = {}
+    rows = {}
+    for results in result_lists:
+        for rank, row in enumerate(results, start=1):
+            key = (row[0], row[2], row[3])    # url, page, text
+            if key not in scores:
+                scores[key] = 0
+                rows[key] = row
+            scores[key] = scores[key] + 1 / (k + rank)
+
+    best = sorted(scores, key=scores.get, reverse=True)
+    return [rows[key] for key in best[:limit]]
+
+
+def hybrid_search(conn, model, question: str, limit: int = 5):
+    """
+    Combine vector and keyword search
+    """
+    vector_results = search(conn, model, question, 20)
+    keyword_results = keyword_search(conn, question, 20)
+    return rrf([vector_results, keyword_results], limit)
 
 @click.command()
 @click.argument("question")

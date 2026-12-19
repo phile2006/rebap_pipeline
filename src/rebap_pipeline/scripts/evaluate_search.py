@@ -7,18 +7,20 @@ from sentence_transformers import SentenceTransformer
 
 from rebap_pipeline.scripts.ingest_docs import MODEL_NAME
 from rebap_pipeline.scripts.search_docs import hybrid_search, keyword_search, search
+from datetime import date
 
 
 def load_questions(path: str) -> dict:
     """
-    Read the CSV: {question: {"type": ..., "pages": [(url, page), ...]}}
+    Read the CSV: {question: {"type": ..., "day": ..., "pages": [(url, page), ...]}}
     """
     questions = {}
     with open(path, encoding="utf-8") as f:
         for row in csv.DictReader(f):
             question = row["question"]
             if question not in questions:
-                questions[question] = {"type": row["type"], "pages": []}
+                day = row["day"] or str(date.today())
+                questions[question] = {"type": row["type"], "day": day, "pages": []}
             questions[question]["pages"].append((row["url"], int(row["page"])))
     return questions
 
@@ -81,11 +83,11 @@ def run(path, pg_url, method):
         register_vector(conn)
         for question, label in questions.items():
             if method == "keyword":
-                results = keyword_search(conn, question)
+                results = keyword_search(conn, question, label["day"])
             elif method == "hybrid":
-                results = hybrid_search(conn, model, question)
+                results = hybrid_search(conn, model, question, label["day"])
             else:
-                results = search(conn, model, question)
+                results = search(conn, model, question, label["day"])
 
             rank = rank_of_first_hit(results, label["pages"])
             all_ranks.append(rank)

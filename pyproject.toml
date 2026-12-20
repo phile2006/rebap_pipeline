@@ -1,7 +1,7 @@
 [project]
 name = "rebap-pipeline"
 version = "0.1.0"
-description = "Add your description here"
+description = "Data pipeline and document search (RAG) for the German imbalance price (reBAP)"
 readme = "README.md"
 authors = [
     { name = "phile2006", email = "luongducphi2711@gmail.com" }

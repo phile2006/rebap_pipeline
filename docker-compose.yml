@@ -10,6 +10,18 @@ services:
     volumes:
       - rebap_postgres_data:/var/lib/postgresql
 
+  pgadmin:
+    image: dpage/pgadmin4
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: root
+    ports:
+      - "8085:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+
 volumes:
   rebap_postgres_data:
     external: true
+  pgadmin_data:
